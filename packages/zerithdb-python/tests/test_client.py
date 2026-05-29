@@ -35,3 +35,18 @@ async def test_insert_adds_to_state():
     await client.insert("users", {"id": "u1", "name": "Alice"})
     assert "users" in client.db_state
     assert client.db_state["users"]["u1"]["name"] == "Alice"
+
+
+@pytest.mark.asyncio
+async def test_delete_removes_from_state():
+    """Deleting a record should remove it from the in-memory state."""
+    client = ZerithClient()
+    async def _noop(msg):
+        pass
+    client.network.broadcast = _noop  # type: ignore[method-assign]
+
+    await client.insert("users", {"id": "u1", "name": "Alice"})
+    assert "u1" in client.db_state["users"]
+
+    await client.delete("users", "u1")
+    assert "u1" not in client.db_state["users"]

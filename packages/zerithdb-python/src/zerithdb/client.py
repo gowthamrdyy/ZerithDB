@@ -50,6 +50,17 @@ class ZerithClient:
             event_name = f"{table}:updated" if record.get("_rev") else f"{table}:inserted"
             if event_name in self.handlers:
                 await self.handlers[event_name](record)
+        elif msg_type == "sync:delete":
+            table = payload.get("table")
+            record_id = payload.get("record_id")
+            
+            if table in self.db_state and record_id in self.db_state[table]:
+                deleted_record = self.db_state[table].pop(record_id)
+                
+                # Emit event
+                event_name = f"{table}:deleted"
+                if event_name in self.handlers:
+                    await self.handlers[event_name](deleted_record)
 
     async def insert(self, table: str, data: dict):
         """Insert a new record and broadcast it to the mesh."""
@@ -84,6 +95,22 @@ class ZerithClient:
             "payload": {
                 "table": table,
                 "record": record
+            }
+        }
+        await self.network.broadcast(msg)
+
+    async def delete(self, table: str, record_id: str):
+        """Delete an existing record and broadcast."""
+        if table not in self.db_state or record_id not in self.db_state[table]:
+            raise ValueError(f"Record {record_id} not found in table {table}")
+            
+        deleted_record = self.db_state[table].pop(record_id)
+        
+        msg = {
+            "type": "sync:delete",
+            "payload": {
+                "table": table,
+                "record_id": record_id
             }
         }
         await self.network.broadcast(msg)
