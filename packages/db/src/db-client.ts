@@ -15,9 +15,13 @@ import { ZerithDBError, ErrorCode } from "zerithdb-core";
  */
 export class CollectionClient<T extends Record<string, any> = Record<string, any>> {
   constructor(
-    private readonly table: Table<Document<T>>,
+    private readonly db: Dexie,
     private readonly collectionName: string
   ) {}
+
+  private get table(): Table<Document<T>> {
+    return this.db.table(this.collectionName) as Table<Document<T>>;
+  }
 
   /**
    * Insert a new document into the collection.
@@ -117,11 +121,21 @@ export class CollectionClient<T extends Record<string, any> = Record<string, any
       const now = Date.now();
 
       await this.table.bulkPut(
-        matches.map((doc) => ({
-          ...doc,
-          ...(spec.$set ?? {}),
-          _updatedAt: now,
-        }))
+        matches.map((doc) => {
+          const newDoc = { ...doc };
+          if (spec.$set) {
+            Object.assign(newDoc, spec.$set);
+          }
+          if (spec.$unset) {
+            for (const key of Object.keys(spec.$unset)) {
+              delete (newDoc as Record<string, any>)[key];
+            }
+          }
+          return {
+            ...newDoc,
+            _updatedAt: now,
+          };
+        })
       );
 
       return matches.length;
@@ -193,6 +207,11 @@ export class CollectionClient<T extends Record<string, any> = Record<string, any
       if ("$lte" in ops && !((fieldValue as any) <= (ops["$lte"] as never))) return false;
       if ("$in" in ops && !(ops["$in"] as unknown[]).includes(fieldValue)) return false;
       if ("$nin" in ops && (ops["$nin"] as unknown[]).includes(fieldValue)) return false;
+      if ("$regex" in ops) {
+        const regexVal = ops["$regex"];
+        const re = typeof regexVal === "string" ? new RegExp(regexVal) : (regexVal as RegExp);
+        if (typeof fieldValue !== "string" || !re.test(fieldValue)) return false;
+      }
     }
     return true;
   }
@@ -200,6 +219,7 @@ export class CollectionClient<T extends Record<string, any> = Record<string, any
 
 class ZerithDBDexie extends Dexie {
   private readonly tableMap = new Map<string, Table>();
+  private readonly currentSchema: Record<string, string> = {};
 
   constructor(appId: string) {
     super(`zerithdb_${appId}`);
@@ -209,12 +229,8 @@ class ZerithDBDexie extends Dexie {
     if (!this.tableMap.has(name)) {
       // Dexie requires version upgrade to add tables — we use a dynamic schema pattern
       const version = (this.verno ?? 0) + 1;
-      const existingTableNames = this.tableMap.keys();
-      const schema: Record<string, string> = { [name]: "_id, _createdAt, _updatedAt" };
-      for (const existingName of existingTableNames) {
-        schema[existingName] = "_id, _createdAt, _updatedAt";
-      }
-      this.version(version).stores(schema);
+      this.currentSchema[name] = "_id, _createdAt, _updatedAt";
+      this.version(version).stores(this.currentSchema);
       this.tableMap.set(name, this.table(name));
     }
     // biome-ignore lint: map guarantees this is defined
@@ -237,8 +253,8 @@ export class DbClient {
 
   collection<T extends Record<string, any>>(name: string): CollectionClient<T> {
     if (!this.collections.has(name)) {
-      const table = this.dexie.ensureCollection(name);
-      this.collections.set(name, new CollectionClient<T>(table as Table<Document<T>>, name));
+      this.dexie.ensureCollection(name);
+      this.collections.set(name, new CollectionClient<T>(this.dexie, name));
     }
     return this.collections.get(name) as CollectionClient<T>;
   }

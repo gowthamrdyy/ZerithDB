@@ -4,13 +4,14 @@ import { DbClient } from "../../packages/db/src/db-client.js";
 import type { ZerithDBConfig } from "../../packages/core/src/index.js";
 
 const testConfig: ZerithDBConfig = {
-  appId: "test-db-" + Math.random().toString(36).slice(2),
+  appId: "test-db",
 };
 
 describe("DbClient — CollectionClient", () => {
   let db: DbClient;
 
   beforeEach(() => {
+    testConfig.appId = "test-db-" + Math.random().toString(36).slice(2);
     db = new DbClient(testConfig);
   });
 
@@ -93,6 +94,21 @@ describe("DbClient — CollectionClient", () => {
       const result = await col.find({ x: { $gt: 100 } });
       expect(result).toHaveLength(0);
     });
+
+    it("should support $regex operator", async () => {
+      const col = db.collection<{ text: string }>("regex_test");
+      await col.insertMany([
+        { text: "Learn TypeScript" },
+        { text: "Write unit tests" },
+        { text: "Publish package" },
+      ]);
+      const matches = await col.find({ text: { $regex: "Script$" } } as never);
+      expect(matches).toHaveLength(1);
+      expect(matches[0]?.text).toBe("Learn TypeScript");
+
+      const caseInsensitive = await col.find({ text: { $regex: /typescript/i } } as never);
+      expect(caseInsensitive).toHaveLength(1);
+    });
   });
 
   describe("findById()", () => {
@@ -128,6 +144,18 @@ describe("DbClient — CollectionClient", () => {
       await col.update({ _id: id } as never, { $set: { v: 2 } });
       const after = (await col.findById(id))?._updatedAt ?? 0;
       expect(after).toBeGreaterThanOrEqual(before);
+    });
+
+    it("should support $unset operator to remove fields", async () => {
+      const col = db.collection<{ text: string; category?: string }>("unset_test");
+      const { id } = await col.insert({ text: "do homework", category: "school" });
+
+      const count = await col.update({ _id: id } as never, { $unset: { category: true } });
+      expect(count).toBe(1);
+
+      const doc = await col.findById(id);
+      expect(doc?.text).toBe("do homework");
+      expect(doc?.category).toBeUndefined();
     });
   });
 
